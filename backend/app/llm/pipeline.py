@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.api.models import TriggerAnalysis, WishData
 from app.llm.client import LLMClient, quote_in_source
-from app.llm.prompts import WISH_SYSTEM
+from app.llm.prompts import QUOTE_RETRY_SYSTEM, WISH_SYSTEM
 
 _DOMAINS = {"software", "education", "health", "finance", "real_estate", "logistics", "other"}
 _ENTITIES = {"product", "software", "service", "other"}
@@ -158,7 +158,7 @@ async def wishes_from_contexts(
             blocks.append(
                 f"POST {offset}\n"
                 f"TITLE: {_clip(getattr(context, 'post_title', '') or '', 200)}\n"
-                f"TEXT: {_clip(getattr(context, 'post_text', '') or '', 1200)}"
+                f"TEXT: {_clip(getattr(context, 'post_text', '') or '', 2200)}"
             )
         try:
             payload = await client.complete_json(WISH_SYSTEM, "\n\n".join(blocks))
@@ -176,15 +176,20 @@ async def wishes_from_contexts(
         for item in items:
             if isinstance(item, dict) and isinstance(item.get("post_index"), int):
                 by_index[item["post_index"]] = item.get("wishes") or []
+        misses = []
         for offset, context in enumerate(batch):
-            for raw in by_index.get(offset, []):
-                wish = _wish_from_item(raw, context, len(wishes))
-                if wish is None:
-                    dropped_unquoted += 1
+            for wish_index, raw in enumerate(by_index.get(offset, [])):
+                if not isinstance(raw, dict) or raw.get("absurd") is True:
                     continue
-                if not _passes_filters(wish, filters):
+                if quote_in_source(str(raw.get("quote") or ""), _source_text(context)):
+                    _append_wish(wishes, raw, context, filters)
                     continue
-                wishes.append(wish)
+                misses.append({"post_index": offset, "wish_index": wish_index, "raw": raw, "context": context})
+        if misses:
+            recovered = await _retry_quotes(client, batch, misses)
+            dropped_unquoted += len(misses) - len(recovered)
+            for raw, context in recovered:
+                _append_wish(wishes, raw, context, filters)
 
     language = (filters or {}).get("language") or "all"
     detail = "Modelul a citit postările și a păstrat doar dorințele cu citat în text."
@@ -212,6 +217,60 @@ async def wishes_from_contexts(
     }
     # Postările peste capacitate nu intră în reguli: regulile produc text lipit.
     return wishes, meta, failed
+
+
+def _append_wish(wishes: List[WishData], raw: Dict[str, Any], context: Any, filters: Dict[str, Any]) -> None:
+    wish = _wish_from_item(raw, context, len(wishes))
+    if wish is None or not _passes_filters(wish, filters):
+        return
+    wishes.append(wish)
+
+
+def apply_quote_fixes(
+    misses: List[Dict[str, Any]],
+    fixes: List[Dict[str, Any]],
+) -> List[Tuple[Dict[str, Any], Any]]:
+    """Păstrează doar citatele care se găsesc acum în textul postării."""
+    by_key = {}
+    for fix in fixes or []:
+        if not isinstance(fix, dict):
+            continue
+        by_key[(fix.get("post_index"), fix.get("wish_index"))] = str(fix.get("quote") or "").strip()
+    recovered = []
+    for miss in misses:
+        quote = by_key.get((miss["post_index"], miss["wish_index"]), "")
+        if not quote_in_source(quote, _source_text(miss["context"])):
+            continue
+        raw = dict(miss["raw"])
+        raw["quote"] = quote
+        recovered.append((raw, miss["context"]))
+    return recovered
+
+
+async def _retry_quotes(client: LLMClient, batch: List[Any], misses: List[Dict[str, Any]]):
+    blocks = []
+    for offset, context in enumerate(batch):
+        blocks.append(
+            f"POST {offset}\nTEXT: {_clip(getattr(context, 'post_text', '') or '', 2200)}"
+        )
+    asks = []
+    for miss in misses:
+        asks.append(
+            f"post_index={miss['post_index']} wish_index={miss['wish_index']} "
+            f"citat_gresit={str(miss['raw'].get('quote') or '')[:180]}"
+        )
+    try:
+        payload = await client.complete_json(
+            QUOTE_RETRY_SYSTEM,
+            "\n\n".join(blocks) + "\n\nDE CORECTAT:\n" + "\n".join(asks),
+        )
+    except Exception as exc:
+        print(f"[LLM] A doua copiere a citatului a eșuat: {exc}")
+        return []
+    fixes = payload.get("fixes") if isinstance(payload, dict) else None
+    if not isinstance(fixes, list):
+        return []
+    return apply_quote_fixes(misses, fixes)
 
 
 def _passes_filters(wish: WishData, filters: Dict[str, Any]) -> bool:

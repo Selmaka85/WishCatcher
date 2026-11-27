@@ -61,17 +61,25 @@ async def collect_wishes(
         # Initialize collectors
         collector = ContextCollector()
         collector_filters = dict(request.filters or {})
+        from app.wishcatcher.scraper.search_queries import current_theme
+        theme = current_theme()
+        collector_filters["search_theme"] = theme["id"]
         from app.llm.client import get_llm_client
         llm = get_llm_client()
         llm_ready = await llm.ensure()
-        expansion_detail = llm.last_error
+        expansion_detail = f"Tema zilei: {theme['label']}."
+        if llm.last_error:
+            expansion_detail = f"{expansion_detail} {llm.last_error}"
         if llm_ready:
             try:
                 from app.llm.query_expansion import expand_search_queries
                 extra_queries = await expand_search_queries(llm, collector_filters)
                 if extra_queries:
                     collector_filters["extra_queries"] = extra_queries
-                    expansion_detail = f"Modelul a adăugat {len(extra_queries)} fraze de căutare."
+                    expansion_detail = (
+                        f"Tema zilei: {theme['label']}. "
+                        f"Modelul a adăugat {len(extra_queries)} fraze din tema asta."
+                    )
             except Exception as exc:
                 expansion_detail = f"Lărgirea căutării a eșuat: {exc}"
                 print(f"[LLM] Query expansion failed: {exc}")

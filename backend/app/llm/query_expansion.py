@@ -4,16 +4,18 @@ from typing import Dict, List
 
 from app.llm.client import LLMClient
 from app.llm.prompts import QUERY_SYSTEM
+from app.wishcatcher.scraper.search_queries import current_theme
 
 
 async def expand_search_queries(client: LLMClient, filters: Dict) -> List[str]:
-    """Întoarce fraze scurte. Lista goală când modelul nu dă JSON utilizabil."""
+    """Întoarce fraze scurte din tema zilei. Lista goală când modelul nu dă JSON utilizabil."""
     geography = (filters or {}).get("geography") or {}
     geo = geography.get("level") or "global"
     language = (filters or {}).get("language") or "all"
+    theme = current_theme()
     user = (
-        f"Geografie: {geo}. Filtru de limbă: {language}. "
-        "Acoperă software, servicii și produse fizice pe care oamenii nu le găsesc."
+        f"Tema zilei: {theme['label']}. Geografie: {geo}. Filtru de limbă: {language}. "
+        "Scrie doar fraze din tema asta, cu sinonimele ei."
     )
     payload = await client.complete_json(QUERY_SYSTEM, user)
     phrases: List[str] = []

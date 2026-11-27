@@ -17,11 +17,17 @@ specificity și emotional_intensity sunt numere între 0 și 1.
 Dacă o postare nu conține o dorință, wishes este o listă goală.
 """
 
-QUERY_SYSTEM = """Scrii fraze scurte de căutare pe forum, pentru nevoi neacoperite.
+QUERY_SYSTEM = """Scrii fraze scurte de căutare pe forum, pentru o singură meserie primită în mesaj.
 Răspunzi cu JSON: {"ro":["..."],"en":["..."]}.
-Fiecare frază are între 2 și 6 cuvinte, așa cum scrie un om când ceva lipsește.
-Incluzi sinonime. Nu te limita la „vreau” sau „i wish”.
-Maximum 6 fraze pe limbă.
+Fiecare frază are între 2 și 6 cuvinte, așa cum scrie un om blocat în meseria aia.
+Incluzi sinonimele meseriei, nu fraze generale de tipul „vreau” sau „i wish”.
+Maximum 6 fraze pe limbă. Nu ieși din temă.
+"""
+
+QUOTE_RETRY_SYSTEM = """Unele citate nu apar în text pentru că au fost reformulate.
+Pentru fiecare element, copiază o propoziție care chiar există în TEXT, cel puțin 12 caractere, fără să schimbi cuvintele.
+Răspunzi doar cu JSON: {"fixes":[{"post_index":0,"wish_index":0,"quote":"..."}]}.
+Dacă nu găsești o propoziție de copiat, nu include elementul.
 """
 
 PLAN_SYSTEM = """Scrii un plan de afaceri scurt, în limba dorinței, pe baza dovezii primite.

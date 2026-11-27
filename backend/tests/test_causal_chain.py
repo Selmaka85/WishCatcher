@@ -43,10 +43,15 @@ def _wish(intent: str, wish_id: str, entity: str = "factura electronica") -> Wis
 
 
 def test_default_search_includes_both_languages_and_synonyms():
-    plan = build_search_plan({"geography": {"level": "global"}, "language": "all"})
-    assert "de ce nu există" in plan["ro"]
-    assert "i wish there was" in plan["en"]
-    romanian_only = build_search_plan({"geography": {"level": "global"}, "language": "ro"})
+    from datetime import datetime
+    moment = datetime(2026, 1, 1)
+    plan = build_search_plan({"geography": {"level": "global"}, "language": "all"}, when=moment)
+    from app.wishcatcher.scraper.search_queries import current_theme
+    theme = current_theme(moment)
+    assert plan["theme"] == theme["id"]
+    assert theme["ro"][0] in plan["ro"]
+    assert theme["en"][0] in plan["en"]
+    romanian_only = build_search_plan({"geography": {"level": "global"}, "language": "ro"}, when=moment)
     assert romanian_only["en"] == []
     assert romanian_only["ro"]
 
@@ -133,6 +138,39 @@ def test_plan_merge_keeps_the_fields_the_screen_reads():
     assert merged["business_model"]["revenue_streams"][0]["type"] == "subscription"
     assert merged["executive_summary"]["generation_mode"] == "llm"
     assert "ipotez" in merged["executive_summary"]["numbers_are"]
+
+
+def test_article_text_skips_the_menu():
+    from app.wishcatcher.scraper.idea_sources import extract_article_text
+    html = """
+    <nav>Acasa Forum Login Contul meu</nav>
+    <article><p>Nu gasesc un program care sa emita factura finala dupa un avans la alt curs valutar.</p></article>
+    <footer>Toate drepturile rezervate</footer>
+    """
+    text = extract_article_text(html)
+    assert "factura finala" in text
+    assert "Login" not in text
+
+
+def test_second_quote_is_kept_only_when_it_is_in_the_post():
+    from app.llm.pipeline import apply_quote_fixes
+
+    class Post:
+        post_title = "Factura"
+        post_text = "Nu gasesc un program care sa emita factura finala dupa un avans."
+        comments = []
+
+    post = Post()
+    misses = [{
+        "post_index": 0,
+        "wish_index": 0,
+        "raw": {"quote": "vreau o racheta", "intent_short": "program de facturi"},
+        "context": post,
+    }]
+    good = apply_quote_fixes(misses, [{"post_index": 0, "wish_index": 0, "quote": "program care sa emita factura finala"}])
+    bad = apply_quote_fixes(misses, [{"post_index": 0, "wish_index": 0, "quote": "inventat de model"}])
+    assert good[0][0]["quote"] == "program care sa emita factura finala"
+    assert bad == []
 
 
 def test_idea_sources_keep_a_real_request_and_drop_a_crisis():

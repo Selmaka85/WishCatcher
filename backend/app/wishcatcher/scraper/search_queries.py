@@ -1,11 +1,112 @@
 """
 Fraze de căutare pentru nevoi nespuse direct.
-Lista nu mai e blocată în spatele combinației România + română.
+În fiecare zi una dintre meserii stă în față. Lista generală umple ce rămâne.
 """
 
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from app.wishcatcher.text_similarity import looks_romanian
+
+# O temă pe zi, ca să nu căutăm mereu aceleași „nu există”.
+THEMES = [
+    {
+        "id": "fiscal",
+        "label": "facturi și fisc",
+        "ro": [
+            "eroare e-factura",
+            "program facturare care să",
+            "declarație unică nu pot",
+            "închid luna în excel",
+        ],
+        "en": [
+            "invoice software missing",
+            "bookkeeping still in excel",
+            "vat return takes all day",
+            "need a tool for receipts",
+        ],
+    },
+    {
+        "id": "housing",
+        "label": "chirie și locuință",
+        "ro": [
+            "depozit chirie nereturnat",
+            "nu găsesc meseriaș serios",
+            "contract închiriere model",
+            "probleme cu asociația de proprietari",
+        ],
+        "en": [
+            "landlord kept my deposit",
+            "looking for a reliable tradesman",
+            "tenancy agreement problem",
+            "can't find a rental",
+        ],
+    },
+    {
+        "id": "childcare",
+        "label": "creșă și îngrijire",
+        "ro": [
+            "caut creșă în zonă",
+            "nu găsesc bonă",
+            "afterschool prea scump",
+            "listă de așteptare grădiniță",
+        ],
+        "en": [
+            "can't find a nursery place",
+            "looking for a childminder",
+            "after school club full",
+            "childcare costs too much",
+        ],
+    },
+    {
+        "id": "trades",
+        "label": "meseriași și service",
+        "ro": [
+            "caut instalator serios",
+            "service auto care nu",
+            "piesă care nu se găsește",
+            "deviz mult prea mare",
+        ],
+        "en": [
+            "mechanic overcharged me",
+            "can't find the part",
+            "quote way too high",
+            "looking for a decent plumber",
+        ],
+    },
+    {
+        "id": "local",
+        "label": "servicii locale",
+        "ro": [
+            "nu răspunde nimeni la programare",
+            "caut contabil pentru pfa",
+            "firmă care nu vine",
+            "recomandare fără țepe",
+        ],
+        "en": [
+            "nobody answers the booking",
+            "looking for an accountant",
+            "contractor never showed up",
+            "need a local service that",
+        ],
+    },
+    {
+        "id": "software",
+        "label": "software care lipsește",
+        "ro": [
+            "există vreo aplicație care să",
+            "lipsește funcția de export",
+            "alternativa românească la",
+            "fac asta manual în fiecare zi",
+        ],
+        "en": [
+            "is there an app that",
+            "missing export feature",
+            "alternative to that doesn't",
+            "still doing this manually",
+        ],
+    },
+]
 
 # Parafraze, nu doar „mi-aș dori” / „i wish”.
 RO_WISH_QUERIES = [
@@ -68,18 +169,25 @@ def _unique(items: List[str]) -> List[str]:
     return unique_items
 
 
+def current_theme(when: Optional[datetime] = None) -> Dict[str, object]:
+    """Tema se schimbă o dată pe zi, la fel pentru toată colectarea."""
+    moment = when or datetime.now()
+    return THEMES[moment.toordinal() % len(THEMES)]
+
+
 def build_search_plan(
     filters: Optional[Dict] = None,
     per_language: int = 4,
-) -> Dict[str, List[str]]:
+    when: Optional[datetime] = None,
+) -> Dict[str, object]:
     """
     Alege frazele care chiar se caută.
 
-    Limba decide lista. Geografia nu mai stinge căutarea:
-    „global” + „toate limbile” primește și română, și engleză.
+    Limba decide lista. Tema zilei intră înaintea frazei generale.
     """
     filters = filters or {}
     language = str(filters.get("language") or "all").lower()
+    theme = current_theme(when)
     extra = filters.get("extra_queries") or []
     extra_queries = [query.strip() for query in extra if isinstance(query, str) and query.strip()]
 
@@ -97,6 +205,7 @@ def build_search_plan(
         romanian_extra = []
         english_extra = extra_queries
 
-    romanian = _unique(romanian_extra + RO_WISH_QUERIES)[:per_language] if want_ro else []
-    english = _unique(english_extra + EN_WISH_QUERIES)[:per_language] if want_en else []
-    return {"ro": romanian, "en": english}
+    # Două fraze de la model, apoi tema zilei, apoi banca generală.
+    romanian = _unique(romanian_extra[:2] + list(theme["ro"]) + RO_WISH_QUERIES)[:per_language] if want_ro else []
+    english = _unique(english_extra[:2] + list(theme["en"]) + EN_WISH_QUERIES)[:per_language] if want_en else []
+    return {"ro": romanian, "en": english, "theme": theme["id"], "theme_label": theme["label"]}

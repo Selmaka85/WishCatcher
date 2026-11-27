@@ -67,18 +67,56 @@ def extract_threads(
     return found
 
 
-def contexts_from_pairs(source: str, pairs: List[Tuple[str, str]], region: str):
+def extract_article_text(html: str) -> str:
+    """Scoate textul postării, nu meniul și nu subsolul."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "nav", "footer", "header", "form", "noscript", "aside"]):
+        tag.decompose()
+    node = None
+    for selector in (
+        "article",
+        ".message-body",
+        ".bbWrapper",
+        ".post-content",
+        ".entry-content",
+        ".topic-body",
+        ".p-body-content",
+        "#post_message",
+    ):
+        candidate = soup.select_one(selector)
+        if candidate and len(candidate.get_text(" ", strip=True)) > 80:
+            node = candidate
+            break
+    if node is None:
+        node = soup.body or soup
+    text = " ".join(node.get_text(" ", strip=True).split())
+    return text[:3500]
+
+
+# OLX și cataloagele rămân la titlu: pagina nu e o discuție.
+_THREAD_BODY_SOURCES = {
+    "avocatnet", "desprecopii", "pcgarage", "mygarage",
+    "consumeractiongroup", "legalbeagles", "pistonheads", "which",
+    "bogleheads", "slickdeals", "houzz", "contractortalk",
+    "biggerpockets", "wordpress",
+}
+
+
+def contexts_from_pairs(source: str, pairs: List[Tuple], region: str):
     from datetime import datetime
     import time
     from app.wishcatcher.scraper.context_collector import RedditContext
 
     contexts = []
     now = time.time()
-    for index, (title, url) in enumerate(pairs):
+    for index, pair in enumerate(pairs):
+        title, url = pair[0], pair[1]
+        body = pair[2] if len(pair) > 2 else ""
+        text = title if not body or len(body) < 80 else f"{title}\n{body}"
         contexts.append(RedditContext(
             post_id=f"{source}_{index}_{int(now)}",
             post_title=title[:300],
-            post_text=title,
+            post_text=text[:4000],
             post_author=None,
             post_timestamp=now,
             post_upvotes=0,
@@ -244,16 +282,34 @@ async def _collect_html_source(rate_limiter, source: str, limit: int):
                 require_pattern = re.compile(require, re.IGNORECASE)
                 found = [item for item in found if require_pattern.search(item[0])]
             pairs.extend(found[:per_page])
-    unique = []
-    seen = set()
-    for title, url in pairs:
-        if url in seen:
-            continue
-        seen.add(url)
-        unique.append((title, url))
-        if len(unique) >= limit:
-            break
-    print(f"[idea:{source}] {len(unique)} titluri")
+        unique = []
+        seen = set()
+        for title, url in pairs:
+            if url in seen:
+                continue
+            seen.add(url)
+            unique.append((title, url, ""))
+            if len(unique) >= limit:
+                break
+        if source in _THREAD_BODY_SOURCES:
+            deepened = 0
+            for index, (title, url, _) in enumerate(unique[:8]):
+                try:
+                    await rate_limiter.wait_if_needed()
+                    async with session.get(url) as response:
+                        if response.status != 200:
+                            continue
+                        html = await response.text(errors="ignore")
+                except Exception as exc:
+                    print(f"[idea:{source}] firul nu a putut fi citit: {exc}")
+                    continue
+                body = extract_article_text(html)
+                if len(body) > 80:
+                    unique[index] = (title, url, body)
+                    deepened += 1
+            print(f"[idea:{source}] {len(unique)} titluri, {deepened} fire citite")
+        else:
+            print(f"[idea:{source}] {len(unique)} titluri")
     return contexts_from_pairs(source, unique, spec["region"])
 
 
@@ -272,7 +328,7 @@ async def _collect_github(rate_limiter, limit: int):
         body = (item.get("body") or "").strip()
         text = title if len(title) >= 28 else ""
         if body and not _PERSONAL_CRISIS.search(title):
-            text = f"{title}. {body[:400]}"
+            text = f"{title}. {body[:1500]}"
         link = item.get("html_url") or ""
         if len(text) < 28 or not link:
             continue
@@ -301,7 +357,7 @@ async def _collect_stackexchange(rate_limiter, limit: int):
             title = (item.get("title") or "").strip()
             body = re.sub(r"<[^>]+>", " ", item.get("body") or "")
             body = " ".join(body.split())
-            text = f"{title}. {body[:400]}".strip()
+            text = f"{title}. {body[:1500]}".strip()
             link = item.get("link") or ""
             if len(text) < 28 or not link or _PERSONAL_CRISIS.search(text):
                 continue
