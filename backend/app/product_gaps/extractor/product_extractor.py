@@ -348,7 +348,23 @@ class ProductExtractor:
         products = []
         
         intent = wish_data.get("intent", "")
-        language = wish_data.get("language", "ro")
+        language = wish_data.get("language") or "en"
+        precise = wish_data.get("precise_context") or {}
+        if precise.get("entity_type") == "product" and precise.get("entity_name"):
+            enriched = self.product_enricher.enrich_product(
+                product_name=precise["entity_name"],
+                wish_data=wish_data,
+                language=language,
+            )
+            return [{
+                "product_name": precise["entity_name"],
+                "category": precise.get("category") or "general",
+                "source_wish_id": wish_data.get("id"),
+                "source_wish_intent": intent,
+                "language": language,
+                "confidence": precise.get("specificity_score") or 0.75,
+                **enriched,
+            }]
         
         # Obține context complet (din wish_data sau din trigger_analysis)
         context = None

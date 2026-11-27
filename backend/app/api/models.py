@@ -71,6 +71,11 @@ class WishData(BaseModel):
     timing: Optional[str] = None  # "now", "soon", "later", "not_now"
     market_readiness: Optional[str] = None  # "ready", "almost", "not_ready"
     market_validation: Optional[Dict[str, Any]] = None  # Market research validation
+    language: Optional[str] = None
+    interpretation_mode: Optional[str] = None  # "llm", "rules" sau "mixed"
+    evidence_quote: Optional[str] = None
+    precise_context: Optional[Dict[str, Any]] = None
+    source_url: Optional[str] = None
 
 
 class WishRequest(BaseModel):
@@ -89,6 +94,7 @@ class WishResponse(BaseModel):
     sources_used: List[str]
     processing_time: float
     filters_applied: Optional[Dict[str, Any]] = None
+    pipeline: Optional[Dict[str, Any]] = None
 
 
 # Complementarity Models

@@ -54,7 +54,12 @@ class MarketResearchValidator:
         if startups_count is not None:
             evidence["similar_startups"] = startups_count
         
-        # 4. Calculează validare
+        # Fără dovezi externe, wish-ul nu este validat. Înainte, lipsa dovezii era tratată ca valid.
+        if not evidence:
+            evidence = {
+                "status": "unconfigured",
+                "reason": "Google Trends, SimilarWeb și Crunchbase nu sunt legate",
+            }
         is_valid, confidence = self._calculate_validation(evidence)
         
         return {
@@ -92,8 +97,8 @@ class MarketResearchValidator:
     
     def _calculate_validation(self, evidence: Dict) -> tuple:
         """Calculează validare bazată pe evidență"""
-        if not evidence:
-            return True, 0.5  # Default: valid, confidence mediu
+        if not evidence or evidence.get("status") == "unconfigured":
+            return False, 0.0
         
         # Trending = valid
         if evidence.get("trending") is True:

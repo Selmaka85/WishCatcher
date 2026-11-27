@@ -8,6 +8,70 @@ interface DashboardProps {
   filters: any
 }
 
+const SOURCE_GROUPS = [
+  {
+    title: 'Deja legate',
+    items: [
+      { id: 'reddit', label: 'Reddit' },
+      { id: 'quora', label: 'Quora' },
+      { id: 'gumtree', label: 'Gumtree' },
+      { id: 'mumsnet', label: 'Mumsnet' },
+      { id: 'moneysavingexpert', label: 'MoneySavingExpert' },
+      { id: 'indiehackers', label: 'Indie Hackers' },
+      { id: 'hackernews', label: 'Hacker News' },
+      { id: 'producthunt', label: 'Product Hunt' },
+      { id: 'youtube', label: 'YouTube' },
+      { id: 'softpedia', label: 'Softpedia' },
+      { id: 'studentroom', label: 'The Student Room' },
+      { id: 'ukbusinessforums', label: 'UK Business Forums' },
+      { id: 'imobiliare', label: 'Imobiliare' },
+      { id: 'trustpilot', label: 'Trustpilot' },
+      { id: 'petitiideclic', label: 'Petiție de Clic' },
+      { id: 'undelucram', label: 'UndeLucram' },
+      { id: 'anpc', label: 'ANPC' },
+    ],
+  },
+  {
+    title: 'România',
+    items: [
+      { id: 'avocatnet', label: 'Avocatnet — fiscal, muncă, firme' },
+      { id: 'desprecopii', label: 'DespreCopii — servicii pentru părinți' },
+      { id: 'olx', label: 'OLX — anunțuri „caut”' },
+      { id: 'pcgarage', label: 'Forum PC Garage' },
+      { id: 'mygarage', label: 'MyGarage' },
+    ],
+  },
+  {
+    title: 'UK',
+    items: [
+      { id: 'consumeractiongroup', label: 'Consumer Action Group' },
+      { id: 'legalbeagles', label: 'LegalBeagles' },
+      { id: 'pistonheads', label: 'PistonHeads' },
+      { id: 'which', label: 'Which? Community' },
+    ],
+  },
+  {
+    title: 'SUA',
+    items: [
+      { id: 'bogleheads', label: 'Bogleheads — ce cumpără oamenii' },
+      { id: 'slickdeals', label: 'Slickdeals' },
+      { id: 'houzz', label: 'Houzz — funcții cerute' },
+      { id: 'contractortalk', label: 'Contractor Talk' },
+      { id: 'biggerpockets', label: 'BiggerPockets' },
+    ],
+  },
+  {
+    title: 'Idei de software',
+    items: [
+      { id: 'github', label: 'GitHub — feature request' },
+      { id: 'stackexchange', label: 'Stack Exchange — softwarerecs, DIY' },
+      { id: 'appstore', label: 'App Store — recenzii de 1–2 stele' },
+      { id: 'wordpress', label: 'WordPress — cereri de plugin' },
+      { id: 'alternativeto', label: 'AlternativeTo' },
+    ],
+  },
+]
+
 export default function Dashboard({ filters }: DashboardProps) {
   const [sources, setSources] = useState<string[]>(['reddit'])
   const [limit, setLimit] = useState(50)
@@ -52,25 +116,32 @@ export default function Dashboard({ filters }: DashboardProps) {
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Surse
             </label>
-            <div className="space-y-2">
-              {['reddit', 'quora', 'gumtree', 'mumsnet', 'moneysavingexpert', 'indiehackers', 'hackernews', 'producthunt', 'youtube', 'softpedia', 'studentroom', 'ukbusinessforums', 'imobiliare', 'trustpilot', 'petitiideclic', 'undelucram', 'anpc'].map((source) => (
-                <label key={source} className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={sources.includes(source)}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSources([...sources, source])
-                      } else {
-                        setSources(sources.filter((s) => s !== source))
-                      }
-                    }}
-                    className="mr-2"
-                  />
-                  <span className="text-sm text-gray-700 capitalize">
-                    {source}
-                  </span>
-                </label>
+            <div className="space-y-3 max-h-80 overflow-y-auto pr-2">
+              {SOURCE_GROUPS.map((group) => (
+                <div key={group.title}>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                    {group.title}
+                  </p>
+                  <div className="space-y-1">
+                    {group.items.map((source) => (
+                      <label key={source.id} className="flex items-center">
+                        <input
+                          type="checkbox"
+                          checked={sources.includes(source.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSources([...sources, source.id])
+                            } else {
+                              setSources(sources.filter((item) => item !== source.id))
+                            }
+                          }}
+                          className="mr-2"
+                        />
+                        <span className="text-sm text-gray-700">{source.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </div>
@@ -123,6 +194,11 @@ export default function Dashboard({ filters }: DashboardProps) {
             <h2 className="text-2xl font-semibold text-gray-800">
               Wish-uri Colectate ({wishesData.total})
             </h2>
+            {wishesData.pipeline?.detail && (
+              <p className="text-sm text-gray-600 max-w-xl text-right">
+                {wishesData.pipeline.mode}: {wishesData.pipeline.detail}
+              </p>
+            )}
             <div className="text-sm text-gray-600">
               Filtre aplicate: {JSON.stringify(wishesData.filters_applied)}
             </div>

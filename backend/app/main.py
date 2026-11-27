@@ -2,6 +2,14 @@
 WishCatcher + Astra Genesis - FastAPI Main Application
 """
 
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(_BACKEND_ROOT / ".env")
+load_dotenv(_BACKEND_ROOT.parent / ".env")
+
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -11,6 +19,7 @@ import uvicorn
 
 from app.api.routes import wishes, business_plans, mvp, storage, product_gaps, software_gaps
 from app.api.models import HealthResponse
+from app.llm.client import get_llm_client
 
 app = FastAPI(
     title="WishCatcher + Astra Genesis API",
@@ -77,8 +86,19 @@ async def root():
 
 @app.get("/health")
 async def health():
-    """Health check"""
-    return {"status": "healthy"}
+    """Health check. Nu deschide rețeaua către model."""
+    return {"status": "healthy", "llm": get_llm_client().public_status()}
+
+
+@app.get("/health/llm")
+async def health_llm():
+    """Verifică dacă modelul local sau API-ul răspunde."""
+    client = get_llm_client()
+    ready = await client.ensure()
+    return {
+        "status": "healthy" if ready else "unavailable",
+        "llm": client.public_status(),
+    }
 
 
 if __name__ == "__main__":

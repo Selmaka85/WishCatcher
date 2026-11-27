@@ -60,11 +60,29 @@ async def generate_business_plan(request: BusinessPlanRequest):
             "market_analysis": wish.market_analysis or {},
             "monetization": wish.monetization or {},
             "feasibility": feasibility_data,
-            "technologies": wish.technologies or []
+            "technologies": wish.technologies or [],
+            "language": getattr(wish, "language", None),
+            "evidence_quote": getattr(wish, "evidence_quote", None),
+            "precise_context": getattr(wish, "precise_context", None) or {},
+            "interpretation_mode": getattr(wish, "interpretation_mode", None),
         }
         
         generator = BusinessPlanGenerator()
         business_plan = generator.generate(wish_data)
+        from app.llm.client import get_llm_client
+        llm = get_llm_client()
+        if await llm.ensure():
+            try:
+                from app.llm.business_plan import generate_business_plan, merge_plan
+                llm_plan = await generate_business_plan(llm, wish_data)
+                business_plan = merge_plan(business_plan, llm_plan)
+            except Exception as exc:
+                print(f"[LLM] Planul a rămas pe șablon: {exc}")
+                business_plan["executive_summary"]["generation_mode"] = "template"
+                business_plan["executive_summary"]["numbers_are"] = "ipoteze, nu măsurători"
+        else:
+            business_plan["executive_summary"]["generation_mode"] = "template"
+            business_plan["executive_summary"]["numbers_are"] = "ipoteze, nu măsurători"
         
         # Create BusinessPlanResponse
         business_plan_response = BusinessPlanResponse(

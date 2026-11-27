@@ -96,8 +96,10 @@ class ContextCollector:
             return await self._collect_undelucram(filters, limit)
         elif source == "anpc":
             return await self._collect_anpc(filters, limit)
-        else:
-            return []
+        from app.wishcatcher.scraper.idea_sources import REGISTERED_SOURCES, collect_registered_source
+        if source in REGISTERED_SOURCES:
+            return await collect_registered_source(self.rate_limiter, source, filters, limit)
+        return []
     
     async def _collect_reddit(
         self,
@@ -109,135 +111,100 @@ class ContextCollector:
         
         # UK subreddits (extinse)
         uk_subreddits = [
-            "unitedkingdom", "london", "AskUK", "CasualUK",
-            "UKPersonalFinance", "UKFrugal", "UKJobs", "UKProperty",
-            "UKHealthcare", "UKLegalAdvice", "UKEntrepreneur", "UKStartups",
-            "UKTech", "UKPersonalFinance", "UKFrugal"
+            "LegalAdviceUK", "HousingUK", "smallbusinessuk", "UKParenting",
+            "DIYUK", "CarTalkUK", "AskUK", "UKPersonalFinance",
+            "UKJobs", "CasualUK",
         ]
-        
-        # RO subreddits (extinse)
+        us_subreddits = [
+            "smallbusiness", "sweatystartup", "ecommerce", "SomebodyMakeThis",
+            "AppIdeas", "BuyItForLife", "HomeImprovement",
+        ]
         ro_subreddits = [
-            "Romania", "bucuresti", "programare", "RoFrugal",
-            "rorep", "RomaniaPorn", "RomaniaSocial", "RomaniaJobs",
-            "RomaniaTech", "RomaniaBusiness", "RomaniaStartups",
-            "cluj", "iasi", "timisoara", "constanta"
+            "Romania", "programare", "RoFrugal", "RoFiscalitate",
+            "bucuresti", "cluj", "iasi", "RomaniaBusiness",
         ]
         
         # Select subreddits based on filters
         subreddits = []
+        geo = "global"
         if filters:
             geo = filters.get("geography", {}).get("level", "global")
             if geo == "uk" or geo == "united_kingdom":
                 subreddits = uk_subreddits
             elif geo == "romania":
                 subreddits = ro_subreddits
+            elif geo in ("us", "usa", "united_states"):
+                subreddits = us_subreddits
             else:
-                subreddits = uk_subreddits + ro_subreddits
+                subreddits = ro_subreddits[:4] + uk_subreddits[:4] + us_subreddits[:4]
         else:
-            subreddits = uk_subreddits + ro_subreddits
+            subreddits = ro_subreddits[:4] + uk_subreddits[:4] + us_subreddits[:4]
         
-        # Reddit search queries pentru România (dacă e cazul)
-        search_queries = []
-        if filters:
-            geo = filters.get("geography", {}).get("level", "global")
-            language = filters.get("language", "all")
-            
-            # Query-uri specifice pentru r/Romania și r/Programare
-            if geo == "romania" and language == "ro":
-                # Categoria 1: Lipsă și Absență
-                search_queries.extend([
-                    "de ce nu există în românia",
-                    "de ce nu există la noi",
-                    "nu se găsește la noi",
-                    "unde pot găsi în RO",
-                    "alternativă românească la",
-                    "singura opțiune este",
-                    "există vreo aplicație pentru"
-                ])
-                # Categoria 2: Frustrare și Eșec
-                search_queries.extend([
-                    "m-am săturat de",
-                    "este un calvar să",
-                    "bătaie de joc",
-                    "nu răspunde nimeni la",
-                    "groaznic",
-                    "mizerabil",
-                    "deja a 3-a oară când"
-                ])
-                # Categoria 4: Birocrație și Software
-                search_queries.extend([
-                    "cum se declară",
-                    "eroare e-factura",
-                    "eroare e-transport",
-                    "cum automatizez",
-                    "program de gestiune care să",
-                    "export excel",
-                    "integrare cu"
-                ])
-        
+        # Căutările pornesc din limbă și din sinonime, nu doar din România + română.
+        from app.wishcatcher.scraper.search_queries import build_search_plan
+        plan = build_search_plan(filters)
+        ro_targets = [name for name in ("Romania", "programare", "RoFiscalitate") if name in subreddits]
+        en_targets = [
+            name for name in (
+                "LegalAdviceUK", "HousingUK", "smallbusinessuk",
+                "smallbusiness", "SomebodyMakeThis", "sweatystartup",
+            )
+            if name in subreddits
+        ]
+        if plan["ro"] and not ro_targets:
+            ro_targets = ["Romania", "programare"]
+        if plan["en"] and not en_targets:
+            en_targets = ["smallbusiness", "LegalAdviceUK"] if geo == "global" else ["AskUK"]
+        search_jobs = [(query, name) for query in plan["ro"] for name in ro_targets[:2]]
+        search_jobs += [(query, name) for query in plan["en"] for name in en_targets[:2]]
+        search_jobs = search_jobs[:8]
+
         # Collect from each subreddit
-        max_subreddits = min(5, len(subreddits))
-        
-        # Dacă avem search queries, folosim search pentru subreddit-urile românești
-        if search_queries and any(s in ["Romania", "programare"] for s in subreddits):
-            for subreddit_name in ["Romania", "programare"]:
-                if subreddit_name not in subreddits:
-                    continue
-                for query in search_queries[:10]:  # Limit to 10 queries
-                    try:
-                        # Reddit search endpoint
-                        url = f"https://www.reddit.com/r/{subreddit_name}/search.json"
-                        params = {
-                            "q": query,
-                            "limit": min(limit // len(search_queries), 10),
-                            "sort": "new",
-                            "t": "month"  # Search in last month
-                        }
-                        
-                        await self.rate_limiter.wait_if_needed()
-                        headers = {"User-Agent": "WishCatcher/1.0 (Educational Research)"}
-                        
-                        async with aiohttp.ClientSession() as session:
-                            async with session.get(url, params=params, headers=headers) as response:
-                                if response.status == 200:
-                                    data = await response.json()
-                                    posts = data.get("data", {}).get("children", [])
-                                    
-                                    for post_data in posts:
-                                        post = post_data.get("data", {})
-                                        post_text = post.get("selftext", "") or post.get("title", "")
-                                        
-                                        if not post_text or len(post_text.strip()) < 20:
-                                            continue
-                                        
-                                        if post_text.lower() in ["[deleted]", "[removed]"]:
-                                            continue
-                                        
-                                        try:
-                                            context = RedditContext(
-                                                post_id=post.get("id", ""),
-                                                post_title=post.get("title", "")[:500],
-                                                post_text=post_text[:5000],
-                                                post_author=post.get("author"),
-                                                post_timestamp=post.get("created_utc", time.time()),
-                                                post_upvotes=post.get("ups", 0),
-                                                subreddit=subreddit_name,
-                                                comments=[],
-                                                metadata={
-                                                    "url": f"https://reddit.com{post.get('permalink', '')}",
-                                                    "search_query": query,
-                                                    "source_type": "reddit_search"
-                                                }
-                                            )
-                                            contexts.append(context)
-                                        except Exception as e:
-                                            print(f"[WARNING] Error creating search context: {e}")
-                                            continue
-                        
-                        time.sleep(1)
-                    except Exception as e:
-                        print(f"[ERROR] Error searching r/{subreddit_name} with query '{query}': {e}")
-                        continue
+        max_subreddits = min(8, len(subreddits))
+
+        for query, subreddit_name in search_jobs:
+            try:
+                url = f"https://www.reddit.com/r/{subreddit_name}/search.json"
+                params = {
+                    "q": query,
+                    "limit": max(1, min(5, limit)),
+                    "sort": "new",
+                    "t": "month",
+                }
+                await self.rate_limiter.wait_if_needed()
+                headers = {"User-Agent": "WishCatcher/1.0 (Educational Research)"}
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(url, params=params, headers=headers) as response:
+                        if response.status != 200:
+                            continue
+                        data = await response.json()
+                        posts = data.get("data", {}).get("children", [])
+                        for post_data in posts:
+                            post = post_data.get("data", {})
+                            post_text = post.get("selftext", "") or post.get("title", "")
+                            if not post_text or len(post_text.strip()) < 20:
+                                continue
+                            if post_text.lower() in ("[deleted]", "[removed]"):
+                                continue
+                            contexts.append(RedditContext(
+                                post_id=post.get("id", ""),
+                                post_title=post.get("title", "")[:500],
+                                post_text=post_text[:5000],
+                                post_author=post.get("author"),
+                                post_timestamp=post.get("created_utc", time.time()),
+                                post_upvotes=post.get("ups", 0),
+                                subreddit=subreddit_name,
+                                comments=[],
+                                metadata={
+                                    "url": f"https://reddit.com{post.get('permalink', '')}",
+                                    "search_query": query,
+                                    "source_type": "reddit_search",
+                                },
+                            ))
+                await asyncio.sleep(1)
+            except Exception as e:
+                print(f"[ERROR] Error searching r/{subreddit_name} with query '{query}': {e}")
+                continue
         
         # Collect normal posts from subreddits
         for subreddit_name in subreddits[:max_subreddits]:
@@ -297,7 +264,7 @@ class ContextCollector:
                                     print(f"[WARNING] Error creating context for post {post.get('id')}: {e}")
                                     continue
                 
-                time.sleep(1)  # Rate limiting
+                await asyncio.sleep(1)  # Rate limiting
             
             except Exception as e:
                 print(f"[ERROR] Error collecting from r/{subreddit_name}: {e}")
@@ -306,7 +273,14 @@ class ContextCollector:
                 continue
         
         print(f"[DEBUG] Reddit collection complete: {len(contexts)} contexts collected")
-        return contexts
+        deduped = []
+        seen_posts = set()
+        for context in contexts:
+            if context.post_id in seen_posts:
+                continue
+            seen_posts.add(context.post_id)
+            deduped.append(context)
+        return deduped
     
     async def _collect_reddit_post_context(
         self,
@@ -402,50 +376,11 @@ class ContextCollector:
         """Colectează de pe Quora"""
         contexts = []
         
-        # Quora search URLs based on filters
-        search_queries = []
-        if filters:
-            geo = filters.get("geography", {}).get("level", "global")
-            language = filters.get("language", "all")
-            
-            if geo == "uk" or geo == "united_kingdom":
-                search_queries = [
-                    "UK business ideas",
-                    "UK startup ideas",
-                    "UK problems",
-                    "UK needs"
-                ]
-            elif geo == "romania":
-                if language == "ro":
-                    # Query-uri în română pentru căutare mai precisă
-                    search_queries = [
-                        "idei de business România",
-                        "startup România",
-                        "probleme România",
-                        "ce lipsește România",
-                        "servicii România",
-                        "aplicații România",
-                        "mi-aș dori România",
-                        "ar fi util România"
-                    ]
-                else:
-                    search_queries = [
-                        "Romania business ideas",
-                        "Romania startup ideas",
-                        "Romania problems",
-                        "Romania needs"
-                    ]
-            else:
-                search_queries = [
-                    "business ideas",
-                    "startup ideas",
-                    "problems need solutions",
-                    "what do people need"
-                ]
-        else:
-            search_queries = ["business ideas", "startup ideas", "problems need solutions"]
+        from app.wishcatcher.scraper.search_queries import build_search_plan
+        plan = build_search_plan(filters)
+        search_queries = (plan["ro"] + plan["en"])[:4] or ["ce lipsește", "looking for a tool"]
         
-        for query in search_queries[:3]:  # Limit queries
+        for query in search_queries:
             try:
                 url = f"https://www.quora.com/search?q={query.replace(' ', '+')}"
                 
@@ -462,7 +397,7 @@ class ContextCollector:
                             
                             # Find question links
                             question_links = soup.find_all('a', href=True)
-                            for link in question_links[:limit // len(search_queries)]:
+                            for link in question_links[:max(1, limit // max(len(search_queries), 1))]:
                                 href = link.get('href', '')
                                 if '/question/' in href:
                                     question_url = f"https://www.quora.com{href}" if href.startswith('/') else href
@@ -536,13 +471,15 @@ class ContextCollector:
         """Colectează de pe Gumtree (UK marketplace)"""
         contexts = []
         
-        # Gumtree search URLs
-        if filters and filters.get("geography", {}).get("level") in ["uk", "united_kingdom"]:
-            search_queries = [
-                "wanted",
-                "looking for",
-                "need"
-            ]
+        # Gumtree e un site englezesc. Filtrul implicit „global” trebuie să caute, nu să întoarcă gol.
+        geo = str(((filters or {}).get("geography") or {}).get("level") or "global").lower()
+        if geo != "romania":
+            from app.wishcatcher.scraper.search_queries import build_search_plan
+            plan = build_search_plan({
+                "language": "en",
+                "extra_queries": (filters or {}).get("extra_queries"),
+            })
+            search_queries = plan["en"][:3] or ["looking for a tool"]
             
             for query in search_queries:
                 try:
@@ -561,7 +498,7 @@ class ContextCollector:
                                 
                                 # Find listing links
                                 listing_links = soup.find_all('a', href=True)
-                                for link in listing_links[:limit // len(search_queries)]:
+                                for link in listing_links[:max(1, limit // max(len(search_queries), 1))]:
                                     href = link.get('href', '')
                                     if '/p/' in href or '/a/' in href:
                                         listing_url = f"https://www.gumtree.com{href}" if href.startswith('/') else href
@@ -923,6 +860,42 @@ class ContextCollector:
         contexts = []
         
         try:
+            from app.wishcatcher.scraper.search_queries import build_search_plan
+            plan = build_search_plan(filters)
+            try:
+                for query in (plan["en"] + plan["ro"])[:2]:
+                    await self.rate_limiter.wait_if_needed()
+                    search_url = "https://hn.algolia.com/api/v1/search"
+                    async with aiohttp.ClientSession() as session:
+                        async with session.get(
+                            search_url,
+                            params={"query": query, "tags": "story", "hitsPerPage": max(1, min(5, limit))},
+                        ) as response:
+                            if response.status != 200:
+                                continue
+                            payload = await response.json()
+                            for hit in payload.get("hits") or []:
+                                text = hit.get("story_text") or hit.get("title") or ""
+                                if not text or len(text.strip()) < 20:
+                                    continue
+                                contexts.append(RedditContext(
+                                    post_id=str(hit.get("objectID") or ""),
+                                    post_title=(hit.get("title") or "")[:500],
+                                    post_text=text[:5000],
+                                    post_author=hit.get("author"),
+                                    post_timestamp=hit.get("created_at_i") or time.time(),
+                                    post_upvotes=hit.get("points") or 0,
+                                    subreddit="hackernews",
+                                    comments=[],
+                                    metadata={
+                                        "url": hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID')}",
+                                        "search_query": query,
+                                        "source_type": "hn_search",
+                                    },
+                                ))
+            except Exception as search_error:
+                print(f"[WARNING] Hacker News search failed: {search_error}")
+
             # Hacker News API (simpler than scraping)
             api_url = "https://hacker-news.firebaseio.com/v0/topstories.json"
             
@@ -1104,12 +1077,9 @@ class ContextCollector:
         """Colectează de pe YouTube (comments from videos)"""
         contexts = []
         
-        # YouTube search queries
-        search_queries = [
-            "startup ideas",
-            "business problems",
-            "what do people need"
-        ]
+        from app.wishcatcher.scraper.search_queries import build_search_plan
+        plan = build_search_plan(filters)
+        search_queries = (plan["en"] + plan["ro"])[:3] or ["looking for a tool"]
         
         # Note: YouTube API requires API key, so we'll use basic scraping
         # For production, use YouTube Data API v3
@@ -1134,7 +1104,7 @@ class ContextCollector:
                             import re
                             video_ids = re.findall(r'watch\?v=([a-zA-Z0-9_-]{11})', html)
                             
-                            for video_id in video_ids[:limit // len(search_queries)]:
+                            for video_id in video_ids[:max(1, limit // max(len(search_queries), 1))]:
                                 context = await self._collect_youtube_video(video_id)
                                 if context:
                                     contexts.append(context)
@@ -1232,7 +1202,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(1)
+                await asyncio.sleep(1)
             
             except Exception as e:
                 print(f"Error collecting from Softpedia {url}: {e}")
@@ -1322,7 +1292,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(1)
+                await asyncio.sleep(1)
             
             except Exception as e:
                 print(f"Error collecting from The Student Room {url}: {e}")
@@ -1415,7 +1385,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(1)
+                await asyncio.sleep(1)
             
             except Exception as e:
                 print(f"Error collecting from UK Business Forums {url}: {e}")
@@ -1508,7 +1478,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(1)
+                await asyncio.sleep(1)
             
             except Exception as e:
                 print(f"Error collecting from Imobiliare.ro {url}: {e}")
@@ -1596,7 +1566,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(2)
+                await asyncio.sleep(2)
         
             except Exception as e:
                 print(f"Error collecting from Trustpilot {category}: {e}")
@@ -1686,7 +1656,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(2)  # Be respectful
+                await asyncio.sleep(2)  # Be respectful
             
             except Exception as e:
                 print(f"Error collecting from Petiții Declic {url}: {e}")
@@ -1797,7 +1767,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(2)  # Be respectful
+                await asyncio.sleep(2)  # Be respectful
         
             except Exception as e:
                 print(f"Error collecting from Undelucram.ro {category}: {e}")
@@ -1897,7 +1867,7 @@ class ContextCollector:
                                 if len(contexts) >= limit:
                                     break
                 
-                time.sleep(2)  # Be respectful
+                await asyncio.sleep(2)  # Be respectful
             
             except Exception as e:
                 print(f"Error collecting from ANPC {url}: {e}")

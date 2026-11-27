@@ -32,17 +32,16 @@ class BusinessScorer:
         """Calculează scor frecvență (0-1)"""
         frequency = wish_data.get("frequency", 1)
         
-        # Normalize frequency (0-1000 range)
-        if frequency >= 100:
+        # Scala urmărește colectările reale (câte apariții asemănătoare), nu un corpus de 1000.
+        if frequency >= 10:
             return 1.0
-        elif frequency >= 50:
+        elif frequency >= 5:
             return 0.8
-        elif frequency >= 20:
-            return 0.6
-        elif frequency >= 10:
-            return 0.4
-        else:
-            return 0.2
+        elif frequency >= 3:
+            return 0.65
+        elif frequency >= 2:
+            return 0.45
+        return 0.25
     
     def _calculate_monetization_score(self, wish_data: Dict) -> float:
         """Calculează scor monetizare (0-1)"""
@@ -118,23 +117,32 @@ class BusinessScorer:
     
     def get_market_analysis(self, wish_data: Dict) -> Dict:
         """Generează analiză de piață"""
-        trigger_analysis = wish_data.get("trigger_analysis", {})
-        context = trigger_analysis.get("context", {})
+        trigger_analysis = wish_data.get("trigger_analysis") or {}
+        context = trigger_analysis.get("context") or {}
         
         # Infer market size from frequency
         frequency = wish_data.get("frequency", 1)
-        if frequency >= 100:
+        if frequency >= 5:
             market_size = "large"
-        elif frequency >= 20:
+        elif frequency >= 2:
             market_size = "medium"
         else:
             market_size = "small"
+
+        language = wish_data.get("language")
+        if language == "ro":
+            geographic_scope = "România"
+        elif language == "en":
+            geographic_scope = "UK și engleză"
+        else:
+            geographic_scope = "regional"
         
         return {
             "market_size": market_size,
             "target_demographic": context.get("role", "general"),
-            "geographic_scope": "regional",  # Default
-            "competition": "medium"  # Default
+            "geographic_scope": geographic_scope,
+            "competition": "medium",
+            "basis": "ipoteză din frecvența textelor văzute, nu din vânzări măsurate",
         }
     
     def get_monetization_analysis(self, wish_data: Dict) -> Dict:
@@ -156,5 +164,6 @@ class BusinessScorer:
         return {
             "model": model,
             "estimated_price": price,
-            "potential_revenue": "€50K-200K/an"  # Default estimate
+            "potential_revenue": "€50K-200K/an",
+            "basis": "ipoteză din intensitatea textului, nu din vânzări măsurate",
         }

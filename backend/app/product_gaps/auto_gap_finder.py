@@ -74,7 +74,7 @@ class AutoGapFinder:
                 
                 wish_id = wish_dict.get('id', f'wish_{idx}')
                 intent = wish_dict.get('intent', '')
-                language = wish_dict.get('language', 'ro')
+                language = wish_dict.get('language') or 'en'
                 
                 # Log progres
                 if (idx + 1) % 10 == 0:
@@ -82,7 +82,11 @@ class AutoGapFinder:
                 
                 # Verifică dacă e produs fizic (folosește context complet)
                 context = wish_dict.get("context") or wish_dict.get("full_context")
-                is_physical = self.product_extractor.is_physical_product(intent, language, context)
+                precise = wish_dict.get("precise_context") or {}
+                if precise.get("entity_type") == "product" and precise.get("entity_name"):
+                    is_physical = True
+                else:
+                    is_physical = self.product_extractor.is_physical_product(intent, language, context)
                 
                 if not is_physical:
                     stats["no_physical"] += 1

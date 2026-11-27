@@ -250,6 +250,14 @@ export default function WishCard({ wish }: WishCardProps) {
                   {businessPlan.business_model?.revenue_streams?.[0]?.type ||
                     'N/A'}
                 </p>
+                {businessPlan.executive_summary?.numbers_are && (
+                  <p>
+                    <strong>Cifre:</strong> {businessPlan.executive_summary.numbers_are}
+                    {businessPlan.executive_summary.generation_mode
+                      ? ` (${businessPlan.executive_summary.generation_mode})`
+                      : ''}
+                  </p>
+                )}
               </div>
             </div>
           )}

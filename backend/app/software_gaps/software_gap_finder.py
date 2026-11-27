@@ -71,19 +71,32 @@ class SoftwareGapFinder:
                 
                 wish_id = wish_dict.get('id', f'wish_{idx}')
                 intent = wish_dict.get('intent', '')
-                language = wish_dict.get('language', 'ro')
+                language = wish_dict.get('language') or 'en'
                 
                 # Log progres
                 if (idx + 1) % 10 == 0:
                     print(f"[SoftwareGapFinder] Progress: {idx + 1}/{len(wishes)} wishes processed...")
                 
-                # Verifică dacă e software/serviciu digital (folosește PreciseContextExtractor)
+                # Un context deja judecat de model nu se mai trece prin lista de cuvinte.
                 context = wish_dict.get("context") or wish_dict.get("full_context")
-                precise_context = self.precise_extractor.extract_precise_context(
-                    text=intent,
-                    language=language,
-                    context=context
-                )
+                existing = wish_dict.get("precise_context") or {}
+                if existing.get("entity_type") in ("software", "service") and existing.get("entity_name"):
+                    precise_context = {
+                        "is_valid": True,
+                        "entity_type": existing.get("entity_type"),
+                        "entity_name": existing.get("entity_name"),
+                        "functionality": existing.get("functionality") or "",
+                        "category": existing.get("category") or "software",
+                        "specificity_score": existing.get("specificity_score", 0.7),
+                        "relevance_score": existing.get("relevance_score", 0.7),
+                        "extracted_context": existing,
+                    }
+                else:
+                    precise_context = self.precise_extractor.extract_precise_context(
+                        text=intent,
+                        language=language,
+                        context=context
+                    )
                 
                 if not precise_context or not precise_context.get("is_valid", False):
                     stats["not_software"] += 1

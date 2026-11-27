@@ -5,9 +5,10 @@ Rule-based cu validare semantică (spaCy embeddings)
 
 import spacy
 from typing import Dict, List, Optional, Any
-from sklearn.cluster import KMeans
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
+
+from app.wishcatcher.text_similarity import jaccard, tokens
 
 
 class ComplementarityDetector:
@@ -44,9 +45,7 @@ class ComplementarityDetector:
                 "business_score": float
             }
         """
-        # TODO: Load wishes from database
-        # For now, use mock data
-        wishes = self._load_wishes_mock(wish_ids)
+        wishes = self._load_wishes(wish_ids)
         
         if len(wishes) < 2:
             raise ValueError("Need at least 2 wishes to combine")
@@ -63,7 +62,13 @@ class ComplementarityDetector:
         )
         
         if not complementary_groups:
-            raise ValueError("No complementary wishes found")
+            best = 0.0
+            if similarity_matrix.size:
+                best = float(np.nanmax(similarity_matrix))
+            raise ValueError(
+                f"Niciun grup peste similaritatea {min_similarity:.2f}. "
+                f"Cea mai mare similaritate găsită: {best:.2f}"
+            )
         
         # Select best group (highest average similarity)
         best_group = max(complementary_groups, key=lambda g: g["avg_similarity"])
@@ -77,19 +82,32 @@ class ComplementarityDetector:
         )
         
         return {
-            "combined_wish_id": f"combined_{'_'.join(wish_ids[:3])}",
-            "original_wishes": best_group["wish_ids"],
-            "combined_intent": combined_intent,
-            "similarity_score": best_group["avg_similarity"],
-            "business_score": combined_business_score
+            "combined_wish": {
+                "intent": combined_intent,
+                "business_score": float(combined_business_score),
+                "wish_ids": best_group["wish_ids"],
+            },
+            "source_wishes": list(best_group["wish_ids"]),
+            "similarity_score": float(best_group["avg_similarity"]),
         }
-    
-    def _load_wishes_mock(self, wish_ids: List[str]) -> List[Dict]:
-        """Mock function - în realitate ar încărca din DB"""
-        return [
-            {"id": wid, "intent": f"Intent for {wid}", "domain": "software"}
-            for wid in wish_ids
-        ]
+
+    def _load_wishes(self, wish_ids: List[str], storage=None) -> List[Dict]:
+        """Încarcă wish-urile salvate. Id-urile lipsă opresc combinarea, nu o umplu cu text fals."""
+        if storage is None:
+            from app.storage.wish_storage import WishStorage
+            storage = WishStorage()
+        by_id = {wish.id: wish for wish in storage.load_all_wishes()}
+        loaded = []
+        missing = []
+        for wish_id in wish_ids:
+            wish = by_id.get(wish_id)
+            if wish is None:
+                missing.append(wish_id)
+                continue
+            loaded.append(wish.model_dump())
+        if missing:
+            raise ValueError("Wish-uri care nu sunt în storage: " + ", ".join(missing))
+        return loaded
     
     def _calculate_similarity_matrix(self, wishes: List[Dict]) -> np.ndarray:
         """Calculează matricea de similaritate"""
@@ -102,18 +120,25 @@ class ComplementarityDetector:
             
             if nlp:
                 doc = nlp(intent)
-                # Use average of word vectors
                 embedding = doc.vector
             else:
-                # Fallback: simple embedding
                 embedding = np.zeros(300)
             
             embeddings.append(embedding)
         
         embeddings = np.array(embeddings)
+        vector_matrix = np.zeros((len(wishes), len(wishes)))
+        norms = np.linalg.norm(embeddings, axis=1) if len(embeddings) else np.array([])
+        if len(embeddings) and float(np.max(norms)) > 0.1:
+            vector_matrix = cosine_similarity(embeddings)
+            vector_matrix = np.nan_to_num(vector_matrix, nan=0.0)
         
-        # Calculate cosine similarity
-        similarity_matrix = cosine_similarity(embeddings)
+        similarity_matrix = np.zeros((len(wishes), len(wishes)))
+        token_sets = [tokens(wish.get("intent", "")) for wish in wishes]
+        for i in range(len(wishes)):
+            for j in range(len(wishes)):
+                word_score = jaccard(token_sets[i], token_sets[j])
+                similarity_matrix[i][j] = max(word_score, float(vector_matrix[i][j]))
         
         return similarity_matrix
     
@@ -168,23 +193,10 @@ class ComplementarityDetector:
     
     def _are_complementary(self, wish1: Dict, wish2: Dict) -> bool:
         """Verifică dacă două wish-uri sunt complementare"""
-        # Same domain
         if wish1.get("domain") != wish2.get("domain"):
             return False
-        
-        # Same context (simplified check)
-        intent1 = wish1.get("intent", "").lower()
-        intent2 = wish2.get("intent", "").lower()
-        
-        # Check for common keywords (same context)
-        common_keywords = set(intent1.split()) & set(intent2.split())
-        if len(common_keywords) < 2:
-            return False
-        
-        # Check if they don't contradict
         if self._contradict(wish1, wish2):
             return False
-        
         return True
     
     def _contradict(self, wish1: Dict, wish2: Dict) -> bool:

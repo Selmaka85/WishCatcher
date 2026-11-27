@@ -60,18 +60,38 @@ async def collect_wishes(
     try:
         # Initialize collectors
         collector = ContextCollector()
+        collector_filters = dict(request.filters or {})
+        from app.llm.client import get_llm_client
+        llm = get_llm_client()
+        llm_ready = await llm.ensure()
+        expansion_detail = llm.last_error
+        if llm_ready:
+            try:
+                from app.llm.query_expansion import expand_search_queries
+                extra_queries = await expand_search_queries(llm, collector_filters)
+                if extra_queries:
+                    collector_filters["extra_queries"] = extra_queries
+                    expansion_detail = f"Modelul a adăugat {len(extra_queries)} fraze de căutare."
+            except Exception as exc:
+                expansion_detail = f"Lărgirea căutării a eșuat: {exc}"
+                print(f"[LLM] Query expansion failed: {exc}")
         
         # Collect context from sources
         all_contexts = []
+        per_source_limit = max(1, request.limit // len(request.sources))
         for source in request.sources:
             print(f"[DEBUG] Collecting from {source}...")
             try:
                 contexts = await collector.collect_from_source(
                     source=source,
-                    filters=request.filters,
-                    limit=request.limit // len(request.sources)
+                    filters=collector_filters,
+                    limit=per_source_limit
                 )
                 print(f"[DEBUG] Collected {len(contexts)} contexts from {source}")
+                for ctx in contexts:
+                    if ctx.metadata is None:
+                        ctx.metadata = {}
+                    ctx.metadata["source"] = source
                 all_contexts.extend(contexts)
             except Exception as e:
                 print(f"[ERROR] Error collecting from {source}: {e}")
@@ -80,45 +100,74 @@ async def collect_wishes(
                 continue
         
         print(f"[DEBUG] Total contexts collected: {len(all_contexts)}")
+
+        llm_wishes = []
+        rules_contexts = all_contexts
+        pipeline_meta = {
+            "mode": "rules",
+            "detail": expansion_detail or "Interpretarea folosește reguli, pentru că modelul nu e legat.",
+            "query_expansion": collector_filters.get("extra_queries") or [],
+        }
+        if llm_ready:
+            try:
+                from app.llm.pipeline import wishes_from_contexts
+                llm_wishes, pipeline_meta, rules_contexts = await wishes_from_contexts(
+                    all_contexts,
+                    request.filters or {},
+                    llm,
+                )
+                pipeline_meta["query_expansion"] = collector_filters.get("extra_queries") or []
+                if expansion_detail:
+                    pipeline_meta["detail"] = f"{expansion_detail} {pipeline_meta.get('detail', '')}".strip()
+            except Exception as exc:
+                print(f"[LLM] Interpretarea a eșuat: {exc}")
+                import traceback
+                traceback.print_exc()
+                llm_wishes = []
+                rules_contexts = all_contexts
+                pipeline_meta = {
+                    "mode": "rules_fallback",
+                    "detail": f"Modelul a eșuat și colectarea a continuat pe reguli: {exc}",
+                    "query_expansion": collector_filters.get("extra_queries") or [],
+                }
         
-        # Process contexts
-        intent_detector = RobustIntentDetector()
-        intent_reformulator = IntentReformulator()
-        reality_checker = RealityChecker()
-        trigger_analyzer = TriggerAnalyzer()
-        scorer = BusinessScorer()
-        
-        # Noi detectoare proactivi
-        proactive_detector = ProactiveWishDetector()
-        implicit_detector = ImplicitIntentDetector()
-        conversational_analyzer = ConversationalAnalyzer()
-        workaround_detector = WorkaroundDetector()
-        comparison_analyzer = ComparisonAnalyzer()
-        
-        # Analizatori și prioritizare
-        market_validator = MarketResearchValidator()
-        feedback_loop = FeedbackLoop()
-        smart_prioritizer = SmartPrioritizer()
-        
-        # Extragere precisă de context (ca ChatGPT/Google)
-        precise_extractor = PreciseContextExtractor()
+        # Regulile încarcă spaCy. Nu le construi când modelul a citit tot.
+        if rules_contexts:
+            intent_detector = RobustIntentDetector()
+            intent_reformulator = IntentReformulator()
+            reality_checker = RealityChecker()
+            trigger_analyzer = TriggerAnalyzer()
+            scorer = BusinessScorer()
+            proactive_detector = ProactiveWishDetector()
+            implicit_detector = ImplicitIntentDetector()
+            conversational_analyzer = ConversationalAnalyzer()
+            workaround_detector = WorkaroundDetector()
+            comparison_analyzer = ComparisonAnalyzer()
+            market_validator = MarketResearchValidator()
+            feedback_loop = FeedbackLoop()
+            smart_prioritizer = SmartPrioritizer()
+            precise_extractor = PreciseContextExtractor()
         
         wishes = []
+        wishes.extend(llm_wishes)
         contexts_processed = 0
         contexts_with_intent = 0
         contexts_filtered = 0  # Wish-uri filtrate ca nonsens
         proactive_wishes = 0  # Wish-uri detectate proactiv
         implicit_wishes = 0  # Wish-uri implicite detectate
         
-        print(f"[DEBUG] Processing {len(all_contexts)} contexts...")
+        print(f"[DEBUG] Processing {len(rules_contexts)} contexts with rules...")
         
         # Get language filter from request
         language_filter = None
         if request.filters and request.filters.get("language"):
             language_filter = request.filters.get("language")
             print(f"[DEBUG] Language filter: {language_filter}")
+        requested_domain = None
+        if request.filters and request.filters.get("domain") not in (None, "", "all"):
+            requested_domain = request.filters.get("domain")
         
-        for context in all_contexts:
+        for context in rules_contexts:
             contexts_processed += 1
             try:
                 # Detect intent (this also detects language)
@@ -143,6 +192,9 @@ async def collect_wishes(
                 if not intent or confidence < 0.3:
                     if contexts_processed % 10 == 0:
                         print(f"[DEBUG] Skipped {contexts_processed} contexts, found {contexts_with_intent} with intent")
+                    continue
+
+                if requested_domain and intent_data.get("domain") != requested_domain:
                     continue
                 
                 # NOU: Extragere precisă de context (ca ChatGPT/Google) - filtrează garbage-ul
@@ -264,7 +316,7 @@ async def collect_wishes(
                     "structured": reformulated.get("structured", {}),
                     "domain": intent_data.get("domain", "other"),
                     "trigger_analysis": trigger_data,
-                    "source": source,
+                    "source": (context.metadata or {}).get("source") or "unknown",
                     "context": context.to_dict(),
                     "frequency": 1,  # Will be updated after clustering
                     # Informații precise extrase
@@ -302,6 +354,7 @@ async def collect_wishes(
                     print(f"[DEBUG] Adjusted business score from {business_score:.2f} to {adjusted_score:.2f} based on feedback")
                 
                 # Create wish data (folosim intent_short pentru afișare, intent_full pentru detalii)
+                context_source = (context.metadata or {}).get("source") or "unknown"
                 wish = WishData(
                     id=f"wish_{len(wishes)}_{datetime.now().timestamp()}",
                     intent=reformulated.get("intent_short", final_intent),  # Afișare: intent_short
@@ -311,7 +364,11 @@ async def collect_wishes(
                     technologies=intent_data.get("technologies", []),
                     feasibility=scorer.get_feasibility(wish_data),
                     trigger_analysis=trigger_data,
-                    source=source,
+                    source=context_source,
+                    language=detected_language,
+                    interpretation_mode="rules",
+                    source_url=(context.metadata or {}).get("url"),
+                    precise_context=wish_data.get("precise_context"),
                     timestamp=datetime.fromtimestamp(context.post_timestamp) if hasattr(context, 'post_timestamp') and context.post_timestamp else datetime.now(),
                     frequency=1,
                     market_analysis=scorer.get_market_analysis(wish_data),
@@ -343,6 +400,10 @@ async def collect_wishes(
                 continue
         
         print(f"[DEBUG] Final stats: {contexts_processed} contexts processed, {contexts_with_intent} with intent, {contexts_filtered} filtered (nonsens/imposibil), {proactive_wishes} proactive wishes, {implicit_wishes} implicit wishes, {len(wishes)} wishes created")
+
+        from app.wishcatcher.scorer.rescore import read_recent_intents, rescore_wishes
+        stored_intents = read_recent_intents(wish_storage.wishes_file)
+        wishes = rescore_wishes(wishes, stored_intents)
         
         # Salvează wish-uri în storage
         if wishes:
@@ -467,7 +528,8 @@ async def collect_wishes(
             total=len(wishes),
             sources_used=request.sources,
             processing_time=round(processing_time, 2),
-            filters_applied=request.filters or {}
+            filters_applied=request.filters or {},
+            pipeline=pipeline_meta,
         )
     
     except HTTPException:
@@ -502,6 +564,8 @@ async def combine_wishes(request: ComplementarityRequest):
         
         return ComplementarityResponse(**result)
     
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

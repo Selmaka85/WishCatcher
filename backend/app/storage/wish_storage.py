@@ -176,6 +176,16 @@ class WishStorage:
             result["market_readiness"] = wish.market_readiness
         if hasattr(wish, 'market_validation') and wish.market_validation:
             result["market_validation"] = wish.market_validation
+        if getattr(wish, "language", None):
+            result["language"] = wish.language
+        if getattr(wish, "interpretation_mode", None):
+            result["interpretation_mode"] = wish.interpretation_mode
+        if getattr(wish, "evidence_quote", None):
+            result["evidence_quote"] = wish.evidence_quote
+        if getattr(wish, "precise_context", None):
+            result["precise_context"] = wish.precise_context
+        if getattr(wish, "source_url", None):
+            result["source_url"] = wish.source_url
         
         return result
     
@@ -200,13 +210,10 @@ class WishStorage:
                 print(f"[Storage] Warning: Could not parse trigger_analysis: {e}")
                 wish_dict["trigger_analysis"] = None
         
-        # Păstrează câmpurile noi (intent_full, structured) dacă există
-        # Acestea sunt opționale în model, deci nu vor cauza erori
-        
-        # Păstrează câmpurile de prioritizare și validare dacă există
-        # Acestea sunt opționale în model, deci nu vor cauza erori
-        
-        return WishData(**wish_dict)
+        # Câmpurile necunoscute nu mai opresc încărcarea întregului fișier.
+        allowed = set(WishData.model_fields)
+        payload = {key: value for key, value in wish_dict.items() if key in allowed}
+        return WishData(**payload)
     
     def export_to_json(self, output_file: str = "data/wishes_export.json") -> str:
         """
